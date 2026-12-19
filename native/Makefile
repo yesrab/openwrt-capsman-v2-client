@@ -1,6 +1,12 @@
-# capagent — native CAPsMAN v2 CAP agent for OpenWrt (mipsel)
+# capagent — native CAPsMAN v2 CAP agent for OpenWrt (mipsel / mips)
 #
-# Two ways to point the build at mbedTLS + a cross toolchain:
+# TARGET selects the MIPS byte order (default mipsel):
+#
+#   TARGET=mipsel  little-endian, e.g. ramips/mt7621 (the reference Xiaomi)
+#   TARGET=mips    big-endian, e.g. ath79 (TP-Link Archer A7/C7, QCA95xx)
+#
+# The output is capagent-$(TARGET).  Two ways to point the build at mbedTLS +
+# a cross toolchain:
 #
 #   make SDK=/path/to/openwrt/sdk
 #       uses staging_dir/toolchain-*/bin and staging_dir/target-*/usr
@@ -10,17 +16,26 @@
 #       classic standalone toolchain + mbedtls source prefix
 #
 # `make check` runs the AES-CCM known-answer tests, the W33 policy selftest,
-# and the W34 ownership/parser tests under qemu-mipsel.
+# and the W34 ownership/parser tests under qemu-$(TARGET).
 
-SDK ?=
+SDK    ?=
+TARGET ?= mipsel
+
+ifeq ($(TARGET),mipsel)
+DEFAULT_TC_TARGET := ramips-mt7621
+else ifeq ($(TARGET),mips)
+DEFAULT_TC_TARGET := ath79-generic
+else
+$(error TARGET must be mipsel or mips, not '$(TARGET)')
+endif
 
 ifneq ($(SDK),)
-TOOLCHAIN   ?= $(SDK)/staging_dir/toolchain-mipsel_24kc_gcc-13.3.0_musl/bin
-MBEDTLS_INC ?= $(SDK)/staging_dir/target-mipsel_24kc_musl/usr/include
-MBEDTLS_LIB ?= $(SDK)/staging_dir/target-mipsel_24kc_musl/usr/lib
+TOOLCHAIN   ?= $(SDK)/staging_dir/toolchain-$(TARGET)_24kc_gcc-13.3.0_musl/bin
+MBEDTLS_INC ?= $(SDK)/staging_dir/target-$(TARGET)_24kc_musl/usr/include
+MBEDTLS_LIB ?= $(SDK)/staging_dir/target-$(TARGET)_24kc_musl/usr/lib
 STAGING_DIR ?= $(SDK)/staging_dir
 else
-TOOLCHAIN   ?= $(HOME)/openwrt-toolchain-24.10.0-ramips-mt7621_gcc-13.3.0_musl.Linux-x86_64/toolchain-mipsel_24kc_gcc-13.3.0_musl/bin
+TOOLCHAIN   ?= $(HOME)/openwrt-toolchain-24.10.0-$(DEFAULT_TC_TARGET)_gcc-13.3.0_musl.Linux-x86_64/toolchain-$(TARGET)_24kc_gcc-13.3.0_musl/bin
 MBEDTLS     ?= $(HOME)/mbedtls-3.6.2
 MBEDTLS_INC ?= $(MBEDTLS)/include
 MBEDTLS_LIB ?= $(MBEDTLS)/library
@@ -28,10 +43,11 @@ endif
 
 export STAGING_DIR
 
-CROSS  ?= $(TOOLCHAIN)/mipsel-openwrt-linux-musl-
+CROSS  ?= $(TOOLCHAIN)/$(TARGET)-openwrt-linux-musl-
 CC     := $(CROSS)gcc
 STRIP  := $(CROSS)strip
-QEMU   ?= qemu-mipsel
+QEMU   ?= qemu-$(TARGET)
+BIN    := capagent-$(TARGET)
 HOSTCC ?= cc
 
 W34_TEST_DIR := $(CURDIR)/.w34-tests
@@ -48,17 +64,17 @@ LIBS   := $(MBEDTLS_LIB)/libmbedtls.a \
 SRCS   := capagent.c src/extmux.c
 HDRS   := src/*.inc src/*.h
 
-all: capagent-mipsel
+all: $(BIN)
 
-capagent-mipsel: $(SRCS) $(HDRS)
+$(BIN): $(SRCS) $(HDRS)
 	$(CC) $(CFLAGS) -o $@ $(SRCS) $(LIBS) -static
 	$(STRIP) $@
 	@file $@
 	@ls -lh $@
 
 # AES-CCM known-answer tests (RFC 3610 + the c2 datachan header) and the
-# W33 ownership-policy checks, both under qemu-mipsel.
-# Host-style tests built for mipsel and executed with qemu-mipsel, so they run
+# W33 ownership-policy checks, both under qemu-$(TARGET).
+# Host-style tests built for $(TARGET) and executed with qemu-$(TARGET), so they run
 # in the same ABI as the target binary.
 w34-tests:
 	mkdir -p $(W34_TEST_DIR)/run $(W34_TEST_DIR)/tmp
@@ -72,10 +88,10 @@ w34-tests:
 	    -o $(W34_TEST_DIR)/test_netifd_status ../tests/test_netifd_status.c
 	$(QEMU) $(W34_TEST_DIR)/test_netifd_status
 
-check: capagent-mipsel w34-tests extmux-test iw-freq-test rsn-test datachan-test chan-desc-test chan6-test
-	$(QEMU) ./capagent-mipsel --crypto-selftest
-	$(QEMU) ./capagent-mipsel --selftest-policy
-	@got=$$($(QEMU) ./capagent-mipsel --version | awk '{print $$2}'); \
+check: $(BIN) w34-tests extmux-test iw-freq-test rsn-test datachan-test chan-desc-test chan6-test
+	$(QEMU) ./$(BIN) --crypto-selftest
+	$(QEMU) ./$(BIN) --selftest-policy
+	@got=$$($(QEMU) ./$(BIN) --version | awk '{print $$2}'); \
 	 test "$$got" = "$(VERSION)" || { \
 	     echo "version-test: --version reports $$got, ../VERSION says $(VERSION)" >&2; \
 	     exit 1; }; \
@@ -128,7 +144,7 @@ datachan-test: tests/test_datachan.c src/datachan.inc src/datapath.inc
 	$(W53_TEST_DIR)/test_datachan
 
 clean:
-	rm -f capagent-mipsel
+	rm -f capagent-mipsel capagent-mips
 	rm -rf $(W34_TEST_DIR) $(W53_TEST_DIR)
 
 .PHONY: all check clean w34-tests extmux-test iw-freq-test rsn-test datachan-test chan-desc-test chan6-test
