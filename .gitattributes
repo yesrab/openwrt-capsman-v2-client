@@ -1,0 +1,7 @@
+# Files that run on (or are applied for) the OpenWrt target must keep LF line
+# endings even in a Windows checkout with core.autocrlf=true: /bin/sh on the
+# CAP fails on CRLF scripts, and patch(1) context is byte-exact.
+*.patch                     text eol=lf
+*.sh                        text eol=lf
+*.init                      text eol=lf
+openwrt/capagent/files/*    text eol=lf
