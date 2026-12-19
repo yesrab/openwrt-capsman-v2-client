@@ -67,7 +67,9 @@ fi
 cd "$SDK"
 
 # 1. Only the base feed: hostapd and every dependency it has live there.
-grep '^src-git base ' feeds.conf.default > feeds.conf
+#    Pinned to the release tag rather than parsed from the SDK's
+#    feeds.conf.default, whose base line format differs between releases.
+echo "src-git base https://github.com/openwrt/openwrt.git;v${OWRT_VER}" > feeds.conf
 say "feeds: $(cat feeds.conf)"
 ./scripts/feeds update base >&2
 ./scripts/feeds install hostapd >&2
