@@ -1,10 +1,13 @@
 #!/bin/sh
-# Fetch the pinned OpenWrt 24.10.0 ramips/mt7621 toolchain and build the
-# pinned mbedTLS for it, so `make -C native check` can run on a clean
-# x86_64 Linux host (this is what .github/workflows/ci.yml does).
+# Fetch the pinned OpenWrt 24.10.0 toolchain for TARGET and build the pinned
+# mbedTLS for it, so `make -C native check` can run on a clean x86_64 Linux
+# host (this is what .github/workflows/ci.yml does).
 #
-#   scripts/ci-setup-mipsel.sh DEST >> "$GITHUB_ENV"                   # in CI
-#   make -C native $(scripts/ci-setup-mipsel.sh ~/cap-ci) check        # locally
+#   TARGET=mipsel (default)  ramips/mt7621 toolchain, little-endian
+#   TARGET=mips              ath79/generic toolchain, big-endian
+#
+#   scripts/ci-setup-mipsel.sh DEST [TARGET] >> "$GITHUB_ENV"          # in CI
+#   make -C native $(scripts/ci-setup-mipsel.sh ~/cap-ci mips) TARGET=mips check
 #
 # Every download is checked against the SHA-256 pinned below before it is
 # unpacked.  stdout carries only the TOOLCHAIN=, MBEDTLS= and STAGING_DIR=
@@ -13,20 +16,34 @@
 # delete DEST to start clean.  DEST must not contain spaces.
 set -eu
 
-OPENWRT_URL=https://downloads.openwrt.org/releases/24.10.0/targets/ramips/mt7621
-TC_NAME=openwrt-toolchain-24.10.0-ramips-mt7621_gcc-13.3.0_musl.Linux-x86_64
-# from $OPENWRT_URL/sha256sums (the SDK hash in that file matches docs/BUILD.md)
-TC_SHA256=4db9eab44279ef9c7111ebf5050041846488395f458b9ca9ab18ad1989ab08dd
-TC_SUBDIR=toolchain-mipsel_24kc_gcc-13.3.0_musl
+die() { echo "ci-setup-mipsel: $*" >&2; exit 1; }
+
+[ $# -eq 1 ] || [ $# -eq 2 ] || die "usage: $0 DEST [mipsel|mips]"
+TARGET=${2:-mipsel}
+
+# Toolchain hashes are from $OPENWRT_URL/sha256sums of the 24.10.0 release
+# (the mt7621 SDK hash in that file matches docs/BUILD.md).  The binary is
+# static, so the 24.10.0 toolchain also serves later OpenWrt releases.
+case "$TARGET" in
+    mipsel)
+        OPENWRT_URL=https://downloads.openwrt.org/releases/24.10.0/targets/ramips/mt7621
+        TC_NAME=openwrt-toolchain-24.10.0-ramips-mt7621_gcc-13.3.0_musl.Linux-x86_64
+        TC_SHA256=4db9eab44279ef9c7111ebf5050041846488395f458b9ca9ab18ad1989ab08dd
+        MBEDTLS_SUFFIX= ;;
+    mips)
+        OPENWRT_URL=https://downloads.openwrt.org/releases/24.10.0/targets/ath79/generic
+        TC_NAME=openwrt-toolchain-24.10.0-ath79-generic_gcc-13.3.0_musl.Linux-x86_64
+        TC_SHA256=ef3087ea607f52f5127c9d0bd74581f78ba26093f29b6330951117676eb66207
+        MBEDTLS_SUFFIX=-mips ;;
+    *)  die "unknown TARGET '$TARGET' (mipsel or mips)" ;;
+esac
+TC_SUBDIR=toolchain-${TARGET}_24kc_gcc-13.3.0_musl
 
 MBEDTLS_VER=3.6.2
 MBEDTLS_URL=https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${MBEDTLS_VER}/mbedtls-${MBEDTLS_VER}.tar.bz2
 # from the mbedtls-3.6.2 release notes / mbedtls-3.6.2-sha256sum.txt
 MBEDTLS_SHA256=8b54fb9bcf4d5a7078028e0520acddefb7900b3e66fec7f7175bb5b7d85ccdca
 
-die() { echo "ci-setup-mipsel: $*" >&2; exit 1; }
-
-[ $# -eq 1 ] || die "usage: $0 DEST"
 [ "$(uname -sm)" = "Linux x86_64" ] || die "the OpenWrt toolchain needs Linux x86_64"
 for tool in curl sha256sum tar zstd bzip2 make; do
     command -v "$tool" >/dev/null 2>&1 || die "missing required tool: $tool"
@@ -46,26 +63,31 @@ fetch() {
 
 TC_ARCHIVE=$DEST/$TC_NAME.tar.zst
 TC_ROOT=$DEST/$TC_NAME/$TC_SUBDIR
-if [ ! -x "$TC_ROOT/bin/mipsel-openwrt-linux-musl-gcc" ]; then
+if [ ! -x "$TC_ROOT/bin/${TARGET}-openwrt-linux-musl-gcc" ]; then
     echo "== toolchain: $TC_NAME" >&2
     fetch "$OPENWRT_URL/$TC_NAME.tar.zst" "$TC_SHA256" "$TC_ARCHIVE"
     tar --zstd -xf "$TC_ARCHIVE" -C "$DEST"
     rm -f "$TC_ARCHIVE"
 fi
-[ -x "$TC_ROOT/bin/mipsel-openwrt-linux-musl-gcc" ] ||
-    die "toolchain unpacked without $TC_SUBDIR/bin/mipsel-openwrt-linux-musl-gcc"
+[ -x "$TC_ROOT/bin/${TARGET}-openwrt-linux-musl-gcc" ] ||
+    die "toolchain unpacked without $TC_SUBDIR/bin/${TARGET}-openwrt-linux-musl-gcc"
 
 # The OpenWrt gcc wrapper warns on every call when STAGING_DIR is unset.
 STAGING_DIR=$TC_ROOT
 export STAGING_DIR
-CROSS=$TC_ROOT/bin/mipsel-openwrt-linux-musl-
+CROSS=$TC_ROOT/bin/${TARGET}-openwrt-linux-musl-
 
-MBEDTLS=$DEST/mbedtls-$MBEDTLS_VER
+MBEDTLS=$DEST/mbedtls-$MBEDTLS_VER$MBEDTLS_SUFFIX
 if [ ! -f "$MBEDTLS/library/libmbedcrypto.a" ]; then
-    echo "== mbedTLS $MBEDTLS_VER (static, mipsel)" >&2
+    echo "== mbedTLS $MBEDTLS_VER (static, $TARGET)" >&2
     fetch "$MBEDTLS_URL" "$MBEDTLS_SHA256" "$MBEDTLS.tar.bz2"
     rm -rf "$MBEDTLS"
-    tar -xjf "$MBEDTLS.tar.bz2" -C "$DEST"
+    # The tarball unpacks to mbedtls-$MBEDTLS_VER; give each TARGET its own
+    # tree so one DEST can hold both byte orders.
+    UNPACK=$(mktemp -d "$DEST/mbedtls-unpack.XXXXXX")
+    tar -xjf "$MBEDTLS.tar.bz2" -C "$UNPACK"
+    mv "$UNPACK/mbedtls-$MBEDTLS_VER" "$MBEDTLS"
+    rmdir "$UNPACK"
     rm -f "$MBEDTLS.tar.bz2"
     # docs/BUILD.md: the secure datachan needs AES-CCM.
     grep -q '^#define MBEDTLS_CCM_C' "$MBEDTLS/include/mbedtls/mbedtls_config.h" ||

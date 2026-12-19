@@ -1,0 +1,35 @@
+hostapd: attach to an existing BSS netdev instead of replacing it
+
+A CAP that creates its own BSS interfaces hands hostapd a name that already
+exists.  NL80211_CMD_NEW_INTERFACE then answers -ENFILE, and with
+use_existing = 0 hostapd removes the caller's interface and creates its own,
+so the ifindex moves under the control plane and the BSS is torn down again.
+
+diff --git a/src/ap/hostapd.c b/src/ap/hostapd.c
+index 502e007..de71da7 100644
+--- a/src/ap/hostapd.c
++++ b/src/ap/hostapd.c
+@@ -1464,7 +1464,22 @@ int hostapd_setup_bss(struct hostapd_data *hapd, int first, bool start_beacon)
+ 
+ 	if (!first || first == -1) {
+ 		u8 *addr = hapd->own_addr;
+-		bool use_existing = first == -1;
++		/*
++		 * A control plane that creates the BSS netdevs itself (a CAP
++		 * driven by an external manager) hands hostapd an interface
++		 * that already exists.  With use_existing = 0 hostapd reads the
++		 * -ENFILE answer from NL80211_CMD_NEW_INTERFACE as "someone
++		 * else owns this name", deletes the interface and creates it
++		 * again owned by its own netlink socket.  The ifindex then
++		 * changes under the control plane, which sees its netdev
++		 * disappear and tears the BSS down again: the restart loop.
++		 *
++		 * use_existing only has an effect in exactly that case (the
++		 * name already exists); a name that does not exist is created
++		 * as before.  For an AP interface the intent is always "use it
++		 * if it is there", so set it unconditionally.
++		 */
++		bool use_existing = true;
+ 
+ #ifdef CONFIG_IEEE80211BE
+ 		if (hapd->conf->mld_ap)

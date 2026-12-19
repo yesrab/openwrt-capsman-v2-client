@@ -9,6 +9,7 @@ secrets/
 *.o
 *.a
 native/capagent-mipsel
+native/capagent-mips
 *.bak-*
 *.orig
 __pycache__/

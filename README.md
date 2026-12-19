@@ -419,6 +419,14 @@ MANAGER=10.0.0.1 ./install.sh
 A standalone `capagent-mipsel` binary is attached to the same release if you
 prefer to copy it directly.
 
+**Big-endian MIPS (ath79: TP-Link Archer A7/C7, QCA95xx/QCA956x).** These
+CPUs need `capagent-mips`, not `capagent-mipsel`; `uname -m` prints `mips` on
+both, so the installer reads `DISTRIB_ARCH` from `/etc/openwrt_release`
+(`mips_24kc` vs `mipsel_24kc`) and refuses to install the wrong byte order.
+CI builds and tests `capagent-mips` under `qemu-mips` and uploads it as the
+`capagent-mips` workflow artifact; `TARGET=mips` builds it locally (below).
+ath9k/ath10k radios have not been validated on a live manager yet.
+
 `install.sh` installs `/usr/sbin/capagent`, writes
 `/etc/cap/capagent.conf` (if missing), enables `capagent` and restarts it.
 Certificates are expected at `/etc/cap/client.pem` and `/etc/cap/client.key`;
@@ -481,6 +489,10 @@ make -C native SDK=/path/to/openwrt-sdk          # -> native/capagent-mipsel
 export TOOLCHAIN=/path/to/toolchain-mipsel_24kc_gcc-13.3.0_musl/bin
 export MBEDTLS=/path/to/mbedtls-3.6.2
 ./scripts/build-mipsel.sh                        # -> dist/capagent-mipsel
+
+# big-endian mips (ath79): toolchain + mbedTLS fetched and SHA-256 verified
+make -C native $(scripts/ci-setup-mipsel.sh ~/cap-ci mips) TARGET=mips check
+#                                                -> native/capagent-mips
 
 # aarch64 (WiFi 6/7 APs)
 TOOLCHAIN=/path/to/aarch64-linux-musl-cross/bin \

@@ -55,10 +55,19 @@ jobs:
       - name: W34 ownership + netifd status (tests/run-w34-tests.sh)
         run: tests/run-w34-tests.sh
 
-  mipsel:
-    name: mipsel cross-build + qemu-mipsel tests (make check)
+  mips:
+    name: ${{ matrix.target }} cross-build + qemu-${{ matrix.target }} tests (make check)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # mipsel: little-endian (ramips/mt7621, the reference Xiaomi).
+        # mips:   big-endian (ath79, e.g. TP-Link Archer A7/C7).  Running the
+        #         same tests under qemu-mips catches byte-order assumptions.
+        target: [mipsel, mips]
+    env:
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,26 +77,35 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-user libmbedtls-dev
-          qemu-mipsel --version | head -n 1
+          "qemu-$TARGET" --version | head -n 1
 
       - name: OpenWrt 24.10.0 toolchain + mbedTLS 3.6.2 (pinned, SHA-256 verified)
-        run: scripts/ci-setup-mipsel.sh "$RUNNER_TEMP/mipsel" >> "$GITHUB_ENV"
+        run: scripts/ci-setup-mipsel.sh "$RUNNER_TEMP/$TARGET" "$TARGET" >> "$GITHUB_ENV"
 
-      # Static capagent-mipsel build; W34 ownership + netifd tests,
+      # Static capagent-$TARGET build; W34 ownership + netifd tests,
       # --crypto-selftest (AES-CCM KATs) and --selftest-policy under
-      # qemu-mipsel.  `make check` also runs extmux-test with the host cc.
+      # qemu-$TARGET.  `make check` also runs extmux-test with the host cc.
       # W34_TEST_DIR becomes OWN_RUN_DIR in test_ownership, which formats
       # pidfile paths into 96-byte buffers; the default under the runner's
       # checkout (native/.w34-tests) is too long and truncates them.
       - name: make -C native check
-        run: make -C native check W34_TEST_DIR="$RUNNER_TEMP/w34"
+        run: make -C native check TARGET="$TARGET" W34_TEST_DIR="$RUNNER_TEMP/w34"
 
       # make check builds extmux-test for the host only; also run it in the
       # target ABI (same flags as the extmux-test target, plus -static).
-      - name: extmux EXT_AUTH_TX contract under qemu-mipsel
+      - name: extmux EXT_AUTH_TX contract under qemu-${{ matrix.target }}
         working-directory: native
         run: |
-          "$TOOLCHAIN/mipsel-openwrt-linux-musl-gcc" -O2 -Wall -Wextra -Werror \
-              -Isrc -static -o "$RUNNER_TEMP/test_extmux-mipsel" \
+          "$TOOLCHAIN/$TARGET-openwrt-linux-musl-gcc" -O2 -Wall -Wextra -Werror \
+              -Isrc -static -o "$RUNNER_TEMP/test_extmux-$TARGET" \
               tests/test_extmux.c src/extmux.c
-          qemu-mipsel "$RUNNER_TEMP/test_extmux-mipsel"
+          "qemu-$TARGET" "$RUNNER_TEMP/test_extmux-$TARGET"
+
+      # The tested static binary, for installing on a CAP of this byte order.
+      - name: Upload capagent-${{ matrix.target }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capagent-${{ matrix.target }}
+          path: native/capagent-${{ matrix.target }}
+          if-no-files-found: error
+          retention-days: 30
