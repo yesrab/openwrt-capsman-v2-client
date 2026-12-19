@@ -115,10 +115,13 @@ make -j"$(nproc)" package/hostapd/compile >&2 ||
 	make -j1 V=s package/hostapd/compile >&2
 
 # 5. Verify the patched binary carries what capagent probes for.
-BIN=$(find "$SDK/build_dir" -type f -name wpad -path '*wpad-mbedtls*' \
-	-path '*ipkg-install*' 2>/dev/null | head -n 1)
-[ -n "$BIN" ] || BIN=$(find "$SDK/build_dir" -type f -name wpad -perm -u+x | head -n 1)
-[ -n "$BIN" ] || { say "built wpad binary not found"; exit 1; }
+#    The multicall binary is usr/sbin/wpad; /etc/init.d/wpad is a script.
+BIN=
+for f in $(find "$SDK/build_dir" -type f -path '*/usr/sbin/wpad' 2>/dev/null); do
+	case "$(file -b "$f")" in ELF*) BIN=$f; break ;; esac
+done
+[ -n "$BIN" ] || { say "built wpad ELF binary not found"; exit 1; }
+say "$(file -b "$BIN")"
 say "binary: $BIN"
 for s in external_rsn_ie external_rsn_sae EXT_AUTH_MGMT_TX external_rsn_auth; do
 	if strings -a "$BIN" | grep -q "$s"; then
